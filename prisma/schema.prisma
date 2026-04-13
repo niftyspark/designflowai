@@ -1,0 +1,389 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ═══════════════════════════════════════
+// USER & AUTH
+// ═══════════════════════════════════════
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  name          String
+  avatar        String?
+  plan          Plan      @default(FREE)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  conversations Conversation[]
+  designs       Design[]
+  brand         Brand?
+  scheduledTasks ScheduledTask[]
+  assets        Asset[]
+  folders       Folder[]
+  apiKeys       ApiKey[]
+
+  @@map("users")
+}
+
+enum Plan {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key       String   @unique
+  name      String
+  lastUsed  DateTime?
+  createdAt DateTime @default(now())
+
+  @@map("api_keys")
+}
+
+// ═══════════════════════════════════════
+// BRAND INTELLIGENCE
+// ═══════════════════════════════════════
+
+model Brand {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?  @db.Text
+  
+  // Visual Identity
+  primaryColor    String   @default("#000000")
+  secondaryColor  String   @default("#FFFFFF")
+  accentColor     String   @default("#3B82F6")
+  colors          Json     @default("[]") // Array of additional brand colors
+  
+  // Typography
+  headingFont     String   @default("Inter")
+  bodyFont        String   @default("Inter")
+  fontPairings    Json     @default("[]")
+  
+  // Assets
+  logoUrl         String?
+  logoMarkUrl     String?  // Icon-only version
+  watermarkUrl    String?
+  
+  // Style
+  style           String   @default("modern") // modern, minimal, bold, elegant, playful, corporate
+  tone            String   @default("professional") // professional, casual, luxurious, fun, edgy
+  industry        String?
+  
+  // Guidelines
+  guidelines      String?  @db.Text // Free-form brand guidelines
+  dosAndDonts     Json     @default("{}") // { dos: [], donts: [] }
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("brands")
+}
+
+// ═══════════════════════════════════════
+// CONVERSATIONS & MESSAGES
+// ═══════════════════════════════════════
+
+model Conversation {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String    @default("New Design Chat")
+  context     Json      @default("{}") // Accumulated context for the AI
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  messages    Message[]
+  designs     Design[]
+
+  @@map("conversations")
+}
+
+model Message {
+  id              String       @id @default(cuid())
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role            MessageRole
+  content         String       @db.Text
+  
+  // Rich content
+  attachments     Json         @default("[]") // Array of { type, url, name }
+  designPreview   String?      // URL to design preview image
+  designId        String?      // Reference to generated design
+  
+  // AI metadata
+  model           String?      // Which AI model was used
+  tokens          Int?         // Token count
+  processingTime  Int?         // ms
+  
+  createdAt       DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+// ═══════════════════════════════════════
+// DESIGNS
+// ═══════════════════════════════════════
+
+model Design {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversationId  String?
+  conversation    Conversation? @relation(fields: [conversationId], references: [id])
+  folderId        String?
+  folder          Folder?       @relation(fields: [folderId], references: [id])
+  
+  // Design metadata
+  title           String
+  description     String?       @db.Text
+  designType      DesignType
+  
+  // Dimensions
+  width           Int
+  height          Int
+  unit            String        @default("px")
+  
+  // Design data
+  specification   Json          // The full design specification JSON
+  svgContent      String?       @db.Text // Raw SVG content
+  fabricJson      Json?         // Fabric.js canvas JSON for editing
+  canvaDesignId   String?       // If created via Canva API
+  
+  // Exports
+  thumbnailUrl    String?
+  exports         Export[]
+  
+  // Versioning
+  version         Int           @default(1)
+  parentId        String?       // Previous version
+  
+  // Status
+  status          DesignStatus  @default(DRAFT)
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([designType])
+  @@map("designs")
+}
+
+enum DesignType {
+  INSTAGRAM_POST
+  INSTAGRAM_STORY
+  INSTAGRAM_REEL_COVER
+  FACEBOOK_POST
+  FACEBOOK_COVER
+  TWITTER_POST
+  TWITTER_HEADER
+  LINKEDIN_POST
+  LINKEDIN_BANNER
+  YOUTUBE_THUMBNAIL
+  YOUTUBE_BANNER
+  TIKTOK_VIDEO_COVER
+  PINTEREST_PIN
+  PRESENTATION
+  POSTER
+  FLYER
+  BUSINESS_CARD
+  LOGO
+  BANNER
+  EMAIL_HEADER
+  INFOGRAPHIC
+  RESUME
+  INVITATION
+  MENU
+  CERTIFICATE
+  CUSTOM
+}
+
+enum DesignStatus {
+  DRAFT
+  GENERATING
+  READY
+  EXPORTED
+  FAILED
+}
+
+model Export {
+  id         String       @id @default(cuid())
+  designId   String
+  design     Design       @relation(fields: [designId], references: [id], onDelete: Cascade)
+  format     ExportFormat
+  quality    Int          @default(100)
+  url        String
+  fileSize   Int?         // bytes
+  createdAt  DateTime     @default(now())
+
+  @@map("exports")
+}
+
+enum ExportFormat {
+  PNG
+  JPG
+  PDF
+  SVG
+  MP4
+  GIF
+  PPTX
+  WEBP
+}
+
+// ═══════════════════════════════════════
+// ASSETS
+// ═══════════════════════════════════════
+
+model Asset {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  type        AssetType
+  url         String
+  thumbnailUrl String?
+  mimeType    String
+  fileSize    Int       // bytes
+  width       Int?
+  height      Int?
+  tags        String[]  @default([])
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, type])
+  @@map("assets")
+}
+
+enum AssetType {
+  IMAGE
+  VIDEO
+  FONT
+  ICON
+  ILLUSTRATION
+  LOGO
+  TEMPLATE
+}
+
+// ═══════════════════════════════════════
+// FOLDERS
+// ═══════════════════════════════════════
+
+model Folder {
+  id        String   @id @default(cuid())
+  userId    String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  parentId  String?
+  color     String   @default("#6366F1")
+  designs   Design[]
+  createdAt DateTime @default(now())
+
+  @@map("folders")
+}
+
+// ═══════════════════════════════════════
+// SCHEDULED TASKS
+// ═══════════════════════════════════════
+
+model ScheduledTask {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Task definition
+  name            String
+  description     String?       @db.Text
+  prompt          String        @db.Text // The design instruction
+  designType      DesignType
+  
+  // Schedule
+  cronExpression  String        // Cron expression for scheduling
+  timezone        String        @default("UTC")
+  nextRunAt       DateTime?
+  lastRunAt       DateTime?
+  
+  // Configuration
+  autoExport      Boolean       @default(true)
+  exportFormat    ExportFormat   @default(PNG)
+  deliveryMethod  String?       // email, webhook, slack, etc.
+  deliveryConfig  Json          @default("{}")
+  
+  // Dynamic data source
+  dataSource      Json?         // API endpoint or data template for dynamic content
+  
+  // Status
+  isActive        Boolean       @default(true)
+  runCount        Int           @default(0)
+  failCount       Int           @default(0)
+  
+  // History
+  runs            TaskRun[]
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@map("scheduled_tasks")
+}
+
+model TaskRun {
+  id          String        @id @default(cuid())
+  taskId      String
+  task        ScheduledTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  status      TaskRunStatus
+  designId    String?       // Generated design ID
+  error       String?       @db.Text
+  duration    Int?          // ms
+  startedAt   DateTime      @default(now())
+  completedAt DateTime?
+
+  @@map("task_runs")
+}
+
+enum TaskRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// ═══════════════════════════════════════
+// DESIGN TEMPLATES (Internal)
+// ═══════════════════════════════════════
+
+model DesignTemplate {
+  id            String     @id @default(cuid())
+  name          String
+  description   String?
+  category      String
+  designType    DesignType
+  thumbnail     String
+  specification Json       // Base design specification
+  isPublic      Boolean    @default(true)
+  usageCount    Int        @default(0)
+  tags          String[]   @default([])
+  createdAt     DateTime   @default(now())
+
+  @@map("design_templates")
+}
